@@ -382,3 +382,6 @@ This is a network daemon with a client library. The AGPL copyleft applies to mod
 
 - [crabjar](https://github.com/CromboJambo/crabjar) — Agent orchestration framework (rIOd's primary client; provides `crabjar-guard` for trust-aware authorization)
 - PESTI — Portable execution substrate for transformer inference
+---
+
+**Contact**: [projects@crombo.dev](mailto:projects@crombo.dev) · **Security**: [Private vulnerability reporting](https://github.com/CromboJambo/riod/security/advisories/new)
