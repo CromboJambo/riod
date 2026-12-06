@@ -35,6 +35,27 @@ struct Args {
     /// Run once and exit (for testing).
     #[arg(long)]
     once: bool,
+
+    /// Path to unkernel sidecar socket for isolated execution (Phase 3.7).
+    /// Tasks with isolation="unkernel" will run in an isolated VM.
+    #[arg(long)]
+    unkernel_sidecar: Option<String>,
+}
+
+/// Isolation mode for a dream task.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum IsolationMode {
+    /// Run natively on host with cgroup enforcement (default).
+    Host,
+    /// Run in an unkernel VM for kernel-level isolation.
+    Unkernel,
+}
+
+impl Default for IsolationMode {
+    fn default() -> Self {
+        IsolationMode::Host
+    }
 }
 
 /// A queued dream task definition.
@@ -53,6 +74,9 @@ struct DreamTask {
     priority: u32,
     #[serde(default)]
     created_at: Option<String>,
+    /// Isolation mode for this task (Phase 3.7). Default: host.
+    #[serde(default)]
+    isolation: IsolationMode,
 }
 
 fn default_priority() -> u32 {
@@ -258,6 +282,24 @@ fn main() {
         }
     }
 
+    // Initialize unkernel sidecar client if configured (Phase 3.7)
+    let unkernel_rpc = match &args.unkernel_sidecar {
+        Some(path) => {
+            let sidecar_path = expand_tilde(path);
+            if sidecar_path.exists() {
+                println!("connected to unkernel sidecar at {}", sidecar_path.display());
+                Some(UnkernelRpc::new(sidecar_path))
+            } else {
+                eprintln!(
+                    "warning: unkernel sidecar socket not found at {}, isolation disabled",
+                    path
+                );
+                None
+            }
+        }
+        None => None,
+    };
+
     let poll_duration = Duration::from_secs(args.poll_interval);
     let mut last_state = String::new();
 
@@ -303,7 +345,7 @@ fn main() {
                     );
 
                     // Execute the task
-                    let result = execute_task(&rpc, &task, &cycle_id);
+                    let result = execute_task(&rpc, &task, &cycle_id, unkernel_rpc.as_ref());
 
                     match result {
                         Ok(report) => {
@@ -337,11 +379,125 @@ fn main() {
     }
 }
 
-/// Execute a single dream task: allocate resources, run command, report.
+/// Minimal JSON-RPC client for the unkernel sidecar.
+struct UnkernelRpc {
+    socket_path: PathBuf,
+}
+
+impl UnkernelRpc {
+    fn new(socket_path: impl Into<PathBuf>) -> Self {
+        Self {
+            socket_path: socket_path.into(),
+        }
+    }
+
+    fn call(
+        &self,
+        method: &str,
+        params: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let id = std::process::id();
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params.unwrap_or(serde_json::Value::Null),
+        });
+
+        let mut payload =
+            serde_json::to_string(&request).map_err(|e| format!("serialize request: {}", e))?;
+        payload.push('\n');
+
+        let mut stream = std::os::unix::net::UnixStream::connect(&self.socket_path)
+            .map_err(|e| format!("failed to connect to {}: {}", self.socket_path.display(), e))?;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(300)))
+            .map_err(|e| format!("set_read_timeout: {}", e))?;
+
+        stream
+            .write_all(payload.as_bytes())
+            .map_err(|e| format!("write: {}", e))?;
+        stream.flush().map_err(|e| format!("flush: {}", e))?;
+
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    buffer.extend_from_slice(&chunk[..n]);
+                    if let Some(pos) = buffer.iter().position(|&b| b == b'\n') {
+                        buffer.truncate(pos + 1);
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(format!("read response: {}", e)),
+            }
+        }
+
+        let response_str = String::from_utf8_lossy(&buffer);
+        if response_str.trim().is_empty() {
+            return Err("empty response from sidecar".to_string());
+        }
+
+        let response: serde_json::Value = serde_json::from_str(response_str.trim())
+            .map_err(|e| format!("invalid JSON response: {}", e))?;
+
+        if let Some(error) = response.get("error") {
+            return Err(format!("sidecar RPC error: {}", error));
+        }
+
+        Ok(response
+            .get("result")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Create a VM for the workload.
+    fn create_vm(&self, workload_id: &str) -> Result<String, String> {
+        let params = serde_json::json!({
+            "workload_id": workload_id,
+            "distro": "alpine",
+            "memory_mib": 512,
+            "cpus": 2,
+        });
+        let result = self.call("vm.create", Some(params))?;
+        result
+            .get("vm_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "vm.create response missing vm_id".to_string())
+            .map(String::from)
+    }
+
+    /// Execute a command in the VM.
+    fn exec(&self, vm_id: &str, command: &str) -> Result<serde_json::Value, String> {
+        let params = serde_json::json!({
+            "vm_id": vm_id,
+            "command": command,
+            "args": [],
+            "timeout_secs": 1800,
+        });
+        self.call("vm.exec", Some(params))
+    }
+
+    /// Destroy a VM.
+    fn destroy_vm(&self, vm_id: &str) -> Result<(), String> {
+        let params = serde_json::json!({
+            "vm_id": vm_id,
+            "keep_disk": false,
+        });
+        self.call("vm.destroy", Some(params))?;
+        Ok(())
+    }
+}
+
+/// Execute a single dream task: allocate resources, run command (host or isolated), report.
 fn execute_task(
     rpc: &RiodRpc,
     task: &DreamTask,
     cycle_id: &str,
+    unkernel_rpc: Option<&UnkernelRpc>,
 ) -> Result<serde_json::Value, String> {
     let client_id = format!("dream-consumer:{}", task.name);
     let ttl_secs = task.estimated_duration_mins * 60 + 300; // Add 5 min buffer
@@ -365,37 +521,17 @@ fn execute_task(
 
     println!("allocated: {}", allocation_id);
 
-    // Build the command to execute
-    let workdir = expand_tilde(&task.workdir);
-    let mut cmd = Command::new("bash");
-    cmd.arg("-c")
-        .arg(&task.command)
-        .current_dir(&workdir)
-        .env("RIOD_DREAM_CYCLE", cycle_id)
-        .env("RIOD_ALLOCATION_ID", &allocation_id);
-
-    if let Some(context_file) = &task.context_file {
-        let full_context = PathBuf::from(&workdir).join(context_file);
-        if full_context.exists() {
-            cmd.env("RIOD_CONTEXT_FILE", full_context.to_str().unwrap_or(""));
+    let (stdout, stderr, success) = match &task.isolation {
+        IsolationMode::Unkernel => {
+            // Phase 3.7: Execute in isolated unkernel VM
+            execute_isolated(task, cycle_id, &allocation_id, unkernel_rpc)
+                .map_err(|e| format!("isolated execution failed: {}", e))?
         }
-    }
-
-    println!("executing: {} (in {})", task.command, workdir.display());
-    let output = cmd
-        .output()
-        .map_err(|e| format!("failed to execute command: {}", e))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let success = output.status.success();
-
-    println!(
-        "task finished: exit={}, stdout_len={}, stderr_len={}",
-        output.status.code().unwrap_or(-1),
-        stdout.len(),
-        stderr.len()
-    );
+        IsolationMode::Host => {
+            // Default: Execute natively on host with cgroup enforcement
+            execute_host(task, cycle_id, &allocation_id)?
+        }
+    };
 
     // Release allocation
     if let Err(e) = rpc.release(&allocation_id, &client_id) {
@@ -423,10 +559,103 @@ fn execute_task(
         "success": success,
         "stdout": stdout_trunc,
         "stderr": stderr_trunc,
+        "isolation": match &task.isolation {
+            IsolationMode::Host => "host",
+            IsolationMode::Unkernel => "unkernel",
+        },
         "observations": [],
     });
 
     Ok(report)
+}
+
+/// Execute a task natively on the host with cgroup enforcement.
+fn execute_host(
+    task: &DreamTask,
+    cycle_id: &str,
+    allocation_id: &str,
+) -> Result<(String, String, bool), String> {
+    let workdir = expand_tilde(&task.workdir);
+    let mut cmd = Command::new("bash");
+    cmd.arg("-c")
+        .arg(&task.command)
+        .current_dir(&workdir)
+        .env("RIOD_DREAM_CYCLE", cycle_id)
+        .env("RIOD_ALLOCATION_ID", allocation_id);
+
+    if let Some(context_file) = &task.context_file {
+        let full_context = PathBuf::from(&workdir).join(context_file);
+        if full_context.exists() {
+            cmd.env("RIOD_CONTEXT_FILE", full_context.to_str().unwrap_or(""));
+        }
+    }
+
+    println!("executing (host): {} (in {})", task.command, workdir.display());
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to execute command: {}", e))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let success = output.status.success();
+
+    println!(
+        "task finished: exit={}, stdout_len={}, stderr_len={}",
+        output.status.code().unwrap_or(-1),
+        stdout.len(),
+        stderr.len()
+    );
+
+    Ok((stdout, stderr, success))
+}
+
+/// Execute a task in an isolated unkernel VM.
+fn execute_isolated(
+    task: &DreamTask,
+    cycle_id: &str,
+    _allocation_id: &str,
+    unkernel_rpc: Option<&UnkernelRpc>,
+) -> Result<(String, String, bool), String> {
+    let sidecar = unkernel_rpc.ok_or_else(|| {
+        "task requires unkernel isolation but --unkernel-sidecar is not configured".to_string()
+    })?;
+
+    let workload_id = format!("dream:{}:{}", cycle_id, task.name);
+    println!("creating isolated VM for {} (workload: {})", task.name, workload_id);
+
+    let vm_id = sidecar.create_vm(&workload_id)?;
+    println!("VM created: {}", vm_id);
+
+    // Execute the command in the VM
+    println!("executing (isolated): {}", task.command);
+    let result = sidecar.exec(&vm_id, &task.command)?;
+
+    let stdout = result
+        .get("stdout")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let stderr = result
+        .get("stderr")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let exit_code = result.get("exit_code").and_then(|v| v.as_i64()).unwrap_or(-1);
+    let success = exit_code == 0;
+
+    println!(
+        "isolated task finished: exit={}, stdout_len={}, stderr_len={}",
+        exit_code,
+        stdout.len(),
+        stderr.len()
+    );
+
+    // Destroy the VM (don't keep disk for dream tasks)
+    if let Err(e) = sidecar.destroy_vm(&vm_id) {
+        eprintln!("warning: failed to destroy VM {}: {}", vm_id, e);
+    }
+
+    Ok((stdout, stderr, success))
 }
 
 /// Expand ~ to the user's home directory.
