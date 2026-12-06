@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "riod-client"]
+members = [".", "riod-client", "riod-unkernel"]
 resolver = "2"
 
 [package]

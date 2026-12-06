@@ -1,0 +1,20 @@
+[package]
+name = "riod-unkernel"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust unkernel WASM VM runner for isolated workload execution. Eliminates Node.js dependency."
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+wasmtime = "25"
+wasi-common = "25"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
