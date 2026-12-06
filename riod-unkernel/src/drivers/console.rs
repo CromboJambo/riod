@@ -2,7 +2,7 @@
 //!
 //! Captures guest console output and provides input injection for command execution.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use wasmtime::Linker;
 use crate::drivers::DriverState;
 use crate::error::Result;
@@ -88,14 +88,19 @@ pub fn register_imports(linker: &mut Linker<DriverState>) -> Result<()> {
     // Guest reads from console — we provide injected input
     linker.func_wrap("unkernel", "wasm_driver_console_read",
         |mut caller: wasmtime::Caller<'_, DriverState>, buf_ptr: u32, max: u32| -> i32 {
-            let mut input = caller.data().console.input_buffer.lock().unwrap();
+            let data = {
+                let mut input = caller.data().console.input_buffer.lock().unwrap();
+                if input.is_empty() {
+                    return 0; // No data available
+                }
+                let n = std::cmp::min(input.len(), max as usize);
+                let chunk = input[..n].to_vec();
+                input.drain(..n);
+                (chunk, n)
+            };
             
-            if input.is_empty() {
-                return 0; // No data available
-            }
+            let (chunk, n) = data;
 
-            let n = std::cmp::min(input.len(), max as usize);
-            
             let mem = match caller.get_export("memory").and_then(|e| e.into_memory()) {
                 Some(m) => m,
                 None => return 0,
@@ -108,17 +113,16 @@ pub fn register_imports(linker: &mut Linker<DriverState>) -> Result<()> {
             }
             
             unsafe {
-                std::ptr::copy_nonoverlapping(input[..n].as_ptr(), ptr.add(buf_ptr as usize), n);
+                std::ptr::copy_nonoverlapping(chunk.as_ptr(), ptr.add(buf_ptr as usize), n);
             }
 
-            input.drain(..n);
             n as i32
         }
     )?;
 
     // wasm_driver_console_ready() -> u32
     linker.func_wrap("unkernel", "wasm_driver_console_ready",
-        |mut caller: wasmtime::Caller<'_, DriverState>| -> u32 {
+        |caller: wasmtime::Caller<'_, DriverState>| -> u32 {
             if !caller.data().console.input_buffer.lock().unwrap().is_empty() {
                 1
             } else {

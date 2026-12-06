@@ -57,7 +57,7 @@ pub fn build_unkernel_imports(linker: &mut wasmtime::Linker<DriverState>) -> Res
     })?;
     
     // Console
-    linker.func_wrap("unkernel", "wasm_driver_console_size", |mut caller: wasmtime::Caller<'_, DriverState>| -> u32 {
+    linker.func_wrap("unkernel", "wasm_driver_console_size", |caller: wasmtime::Caller<'_, DriverState>| -> u32 {
         let state = caller.data();
         let size = state.console_size.lock().unwrap();
         (size.0 as u32) | ((size.1 as u32) << 16)

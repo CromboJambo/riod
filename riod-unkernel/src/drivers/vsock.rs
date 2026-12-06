@@ -3,7 +3,7 @@
 //! Implements AF_VSOCK byte-stream IPC between the host (riod) and guest kernel.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use wasmtime::Linker;
 use crate::drivers::DriverState;
 use crate::error::Result;
@@ -54,7 +54,7 @@ impl Default for VsockDriver {
 pub fn register_imports(linker: &mut Linker<DriverState>) -> Result<()> {
     // wasm_driver_vsock_init(guest_cid, rx_max) -> i32
     linker.func_wrap("unkernel", "wasm_driver_vsock_init",
-        |mut caller: wasmtime::Caller<'_, DriverState>, guest_cid: u32, _rx_max: u32| -> i32 {
+        |caller: wasmtime::Caller<'_, DriverState>, guest_cid: u32, _rx_max: u32| -> i32 {
             if !caller.data().vsock.enabled {
                 return -19; // ENODEV
             }
@@ -102,7 +102,7 @@ pub fn register_imports(linker: &mut Linker<DriverState>) -> Result<()> {
 
     // wasm_driver_vsock_rx_len() -> u32
     linker.func_wrap("unkernel", "wasm_driver_vsock_rx_len",
-        |mut caller: wasmtime::Caller<'_, DriverState>| -> u32 {
+        |caller: wasmtime::Caller<'_, DriverState>| -> u32 {
             let tx = caller.data().vsock.tx_queue.lock().unwrap();
             if let Some(first) = tx.front() {
                 first.len() as u32
@@ -115,39 +115,50 @@ pub fn register_imports(linker: &mut Linker<DriverState>) -> Result<()> {
     // wasm_driver_vsock_recv(buf_ptr, max) -> i32
     linker.func_wrap("unkernel", "wasm_driver_vsock_recv",
         |mut caller: wasmtime::Caller<'_, DriverState>, buf_ptr: u32, max: u32| -> i32 {
-            let mut tx = caller.data().vsock.tx_queue.lock().unwrap();
-            match tx.front() {
-                Some(pkt) => {
-                    let n = std::cmp::min(pkt.len(), max as usize);
-                    if n == 0 {
-                        return 0;
+            let (chunk, full) = {
+                let tx = caller.data().vsock.tx_queue.lock().unwrap();
+                match tx.front() {
+                    Some(pkt) => {
+                        let n = std::cmp::min(pkt.len(), max as usize);
+                        if n == 0 {
+                            return 0;
+                        }
+                        let chunk = pkt[..n].to_vec();
+                        let full = n >= pkt.len();
+                        (chunk, full)
                     }
-                    
-                    let mem = match caller.get_export("memory").and_then(|e| e.into_memory()) {
-                        Some(m) => m,
-                        None => return 0,
-                    };
-                    
-                    // Use raw pointer to avoid borrow conflicts
-                    let ptr = mem.data_ptr(&caller);
-                    if ptr.is_null() {
-                        return 0;
-                    }
-                    
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(pkt[..n].as_ptr(), ptr.add(buf_ptr as usize), n);
-                    }
-                    
-                    if n >= pkt.len() {
-                        tx.pop_front();
-                    } else {
-                        *tx.front_mut().unwrap() = pkt[n..].to_vec();
-                    }
-                    
-                    n as i32
+                    None => return 0, // No data available
                 }
-                None => 0,
+            };
+
+            let mem = match caller.get_export("memory").and_then(|e| e.into_memory()) {
+                Some(m) => m,
+                None => return 0,
+            };
+            
+            // Use raw pointer to avoid borrow conflicts
+            let ptr = mem.data_ptr(&caller);
+            if ptr.is_null() {
+                return 0;
             }
+            
+            unsafe {
+                std::ptr::copy_nonoverlapping(chunk.as_ptr(), ptr.add(buf_ptr as usize), chunk.len());
+            }
+
+            // Remove the consumed data from the queue
+            {
+                let mut tx = caller.data().vsock.tx_queue.lock().unwrap();
+                if full {
+                    tx.pop_front();
+                } else {
+                    if let Some(pkt) = tx.front_mut() {
+                        *pkt = chunk[chunk.len()..].to_vec();
+                    }
+                }
+            }
+
+            chunk.len() as i32
         }
     )?;
 

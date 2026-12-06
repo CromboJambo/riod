@@ -274,19 +274,23 @@ pub fn register_imports(linker: &mut Linker<DriverState>) -> Result<()> {
     // wasm_driver_block_reap() -> u64 (pointer to completed request or 0)
     linker.func_wrap("unkernel", "wasm_driver_block_reap",
         |mut caller: wasmtime::Caller<'_, DriverState>| -> u64 {
-            let mut completed = caller.data().block.completed.lock().unwrap();
-            match completed.pop_front() {
+            let req = {
+                let mut completed = caller.data().block.completed.lock().unwrap();
+                completed.pop_front()
+            };
+            
+            match req {
                 Some(req) => {
                     let mut buf = [0u8; 20];
                     buf[0..8].copy_from_slice(&req.req_id.to_le_bytes());
                     buf[8..12].copy_from_slice(&req.status.to_le_bytes());
                     buf[12..20].copy_from_slice(&req.bytes.to_le_bytes());
-                    
+
                     let mem = match caller.get_export("memory").and_then(|e| e.into_memory()) {
                         Some(m) => m,
                         None => return 0,
                     };
-                    
+
                     const COMPLETION_ADDR: usize = 0x3FFF_0000;
                     let ptr = mem.data_ptr(&caller);
                     if ptr.is_null() {

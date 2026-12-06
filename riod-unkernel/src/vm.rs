@@ -1,8 +1,6 @@
 //! VM lifecycle management for unkernel WASM VMs.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use wasi_common::sync::WasiCtxBuilder;
+use std::path::PathBuf;
 use wasmtime::{Config, Engine, Linker, Module, Store};
 use crate::drivers::{self, DriverState};
 use crate::error::{Result, UnkernelError};
@@ -43,7 +41,7 @@ pub struct UnkernelVm {
 impl UnkernelVm {
     /// Create a new VM from configuration. Does not start it yet.
     pub fn create(config: VmConfig) -> Result<Self> {
-        let mut driver_state = DriverState::new()?;
+        let driver_state = DriverState::new()?;
         
         // Set up WASI context with kernel args
         if let Some(dir) = &config.preopen_dir {

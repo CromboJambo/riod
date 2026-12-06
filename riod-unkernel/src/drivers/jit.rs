@@ -2,7 +2,6 @@
 //!
 //! Implements the `kw_host_jit_*` imports that allow the guest kernel to use host JIT compilation.
 
-use std::sync::{Arc, Mutex};
 use wasmtime::Linker;
 use crate::drivers::DriverState;
 use crate::error::Result;
