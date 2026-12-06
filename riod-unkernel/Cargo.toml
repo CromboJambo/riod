@@ -6,7 +6,7 @@ description = "Pure-Rust unkernel WASM VM runner for isolated workload execution
 license = "AGPL-3.0-or-later"
 
 [dependencies]
-wasmtime = "25"
+wasmtime = "51"
 wasi-common = "25"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
