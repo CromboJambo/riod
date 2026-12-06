@@ -91,6 +91,13 @@ pub fn supported_methods() -> Vec<&'static str> {
         "guard.approvals_list",
         "guard.approvals_approve",
         "guard.approvals_reject",
+        // Phase 3.7: Unkernel isolation methods
+        "vm.create",
+        "vm.exec",
+        "vm.stats",
+        "vm.list",
+        "vm.destroy",
+        "isolation.decide",
     ]
 }
 
@@ -239,6 +246,23 @@ async fn handle_request(line: &str, state: &Arc<ServerState>) -> Value {
         }
         "guard.approvals_reject" => {
             handle_guard_approvals_reject(&id, request.params.unwrap_or(Value::Null), state).await
+        }
+        // Phase 3.7: Unkernel isolation methods
+        "vm.create" => {
+            handle_vm_create(&id, request.params.unwrap_or(Value::Null), state).await
+        }
+        "vm.exec" => {
+            handle_vm_exec(&id, request.params.unwrap_or(Value::Null), state).await
+        }
+        "vm.stats" => {
+            handle_vm_stats(&id, request.params.unwrap_or(Value::Null), state).await
+        }
+        "vm.list" => handle_vm_list(&id, state).await,
+        "vm.destroy" => {
+            handle_vm_destroy(&id, request.params.unwrap_or(Value::Null), state).await
+        }
+        "isolation.decide" => {
+            handle_isolation_decide(&id, request.params.unwrap_or(Value::Null)).await
         }
         _ => error_response(
             &id,
@@ -807,7 +831,7 @@ async fn handle_dream_register_task(
                 "data": { "registered": true, "task": info },
             }),
         ),
-        Err(e) => error_response(id, -32602, &e, None),
+        Err(e) => error_response(id, -32602, e.as_str(), None),
     }
 }
 
@@ -902,7 +926,7 @@ async fn handle_dream_allocate_gpu(
     // Build the allocation request with dream_cycle_id auto-filled
     let mut alloc_params = params.clone();
     if alloc_params.is_object() {
-        alloc_params["dream_cycle_id"] = json!(cycle_id);
+        alloc_params["dream_cycle_id"] = serde_json::Value::String(cycle_id);
     }
 
     // Delegate to the standard resources.allocate handler
@@ -945,7 +969,7 @@ async fn handle_guard_approvals_approve(
     };
     let intent_id = match approve_result {
         Ok(iid) => iid,
-        Err(e) => return error_response(id, -32602, &e, None),
+        Err(e) => return error_response(id, -32602, e.as_str(), None),
     };
 
     // Update the intent status in the policy engine
@@ -1002,7 +1026,7 @@ async fn handle_guard_approvals_reject(
     };
     let intent_id = match reject_result {
         Ok(iid) => iid,
-        Err(e) => return error_response(id, -32602, &e, None),
+        Err(e) => return error_response(id, -32602, e.as_str(), None),
     };
 
     // Update the intent status in the policy engine
@@ -1032,6 +1056,204 @@ async fn handle_guard_approvals_reject(
             },
         }),
     )
+}
+
+// ==================== Phase 3.7: Unkernel Isolation Handlers ====================
+
+/// Helper to get the isolation client from state, returning an error response if unavailable.
+fn get_isolation_client(state: &Arc<ServerState>) -> Result<&crate::isolation::UnkernelClient, Value> {
+    match &state.isolation_client {
+        Some(client) => Ok(client),
+        None => Err(error_response(
+            &None,
+            -32001,
+            "Isolation not available",
+            Some(json!({
+                "detail": "Unkernel sidecar is not configured or connected. \
+                           Start the sidecar and restart riod with --unkernel-sidecar <path>."
+            })),
+        )),
+    }
+}
+
+/// Handle `vm.create` — create a new unkernel VM via the sidecar.
+async fn handle_vm_create(id: &Option<Value>, params: Value, state: &Arc<ServerState>) -> Value {
+    let client = match get_isolation_client(state) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+
+    let workload_id = match params.get("workload_id").and_then(|v| v.as_str()) {
+        Some(wid) => wid.to_string(),
+        None => return error_response(id, -32602, "Missing required param: workload_id", None),
+    };
+
+    let distro = params.get("distro").and_then(|v| v.as_str()).map(String::from);
+    let memory_mib = params.get("memory_mib").and_then(|v| v.as_u64()).map(|v| v as u32);
+    let cpus = params.get("cpus").and_then(|v| v.as_u64()).map(|v| v as u8);
+
+    let opts = crate::isolation::CreateVmOptions {
+        distro,
+        memory_mib,
+        cpus,
+        mounts: None,
+    };
+
+    match client.create_vm(&workload_id, Some(opts)).await {
+        Ok(vm_id) => success_response(id, json!({
+            "success": true,
+            "vm_id": vm_id,
+            "workload_id": workload_id,
+        })),
+        Err(e) => error_response(id, -32002, &format!("vm.create failed: {}", e), None),
+    }
+}
+
+/// Handle `vm.exec` — execute a command in a VM.
+async fn handle_vm_exec(id: &Option<Value>, params: Value, state: &Arc<ServerState>) -> Value {
+    let client = match get_isolation_client(state) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+
+    let vm_id = match params.get("vm_id").and_then(|v| v.as_str()) {
+        Some(vm) => vm.to_string(),
+        None => return error_response(id, -32602, "Missing required param: vm_id", None),
+    };
+    let command = match params.get("command").and_then(|v| v.as_str()) {
+        Some(cmd) => cmd.to_string(),
+        None => return error_response(id, -32602, "Missing required param: command", None),
+    };
+
+    let args = params
+        .get("args")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str()).map(String::from).collect::<Vec<_>>())
+        .unwrap_or_default();
+
+    let env = params
+        .get("env")
+        .and_then(|v| v.as_object())
+        .map(|obj| {
+            obj.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect::<std::collections::HashMap<_, _>>()
+        });
+
+    let timeout_secs = params.get("timeout_secs").and_then(|v| v.as_u64());
+
+    let opts = crate::isolation::ExecOptions {
+        env,
+        timeout_secs,
+    };
+
+    match client.exec(&vm_id, &command, &args, Some(opts)).await {
+        Ok(result) => success_response(id, json!({
+            "success": true,
+            "exit_code": result.exit_code,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "duration_ms": result.duration_ms,
+        })),
+        Err(e) => error_response(id, -32003, &format!("vm.exec failed: {}", e), None),
+    }
+}
+
+/// Handle `vm.stats` — get VM statistics.
+async fn handle_vm_stats(id: &Option<Value>, params: Value, state: &Arc<ServerState>) -> Value {
+    let client = match get_isolation_client(state) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+
+    let vm_id = match params.get("vm_id").and_then(|v| v.as_str()) {
+        Some(vm) => vm.to_string(),
+        None => return error_response(id, -32602, "Missing required param: vm_id", None),
+    };
+
+    match client.stats(&vm_id).await {
+        Ok(stats) => success_response(id, json!({
+            "success": true,
+            "id": stats.id,
+            "workload_id": stats.workload_id,
+            "state": stats.state,
+            "uptime_secs": stats.uptime_secs,
+            "memory_mib_requested": stats.memory_mib_requested,
+            "cpus_requested": stats.cpus_requested,
+        })),
+        Err(e) => error_response(id, -32004, &format!("vm.stats failed: {}", e), None),
+    }
+}
+
+/// Handle `vm.list` — list active VMs.
+async fn handle_vm_list(id: &Option<Value>, state: &Arc<ServerState>) -> Value {
+    let client = match get_isolation_client(state) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+
+    match client.list_vms().await {
+        Ok(vms) => {
+            let vms_json: Vec<Value> = vms.iter().map(|vm| json!({
+                "id": vm.id,
+                "workload_id": vm.workload_id,
+                "state": vm.state,
+                "age_secs": vm.age_secs,
+                "distro": vm.distro,
+                "memory_mib": vm.memory_mib,
+                "cpus": vm.cpus,
+            })).collect();
+            success_response(id, json!({
+                "success": true,
+                "count": vms_json.len(),
+                "vms": vms_json,
+            }))
+        }
+        Err(e) => error_response(id, -32005, &format!("vm.list failed: {}", e), None),
+    }
+}
+
+/// Handle `vm.destroy` — destroy a VM.
+async fn handle_vm_destroy(id: &Option<Value>, params: Value, state: &Arc<ServerState>) -> Value {
+    let client = match get_isolation_client(state) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+
+    let vm_id = match params.get("vm_id").and_then(|v| v.as_str()) {
+        Some(vm) => vm.to_string(),
+        None => return error_response(id, -32602, "Missing required param: vm_id", None),
+    };
+
+    let keep_disk = params.get("keep_disk").and_then(|v| v.as_bool()).unwrap_or(false);
+
+    match client.destroy_vm(&vm_id, keep_disk).await {
+        Ok(_) => success_response(id, json!({
+            "success": true,
+            "message": format!("VM {} destroyed", vm_id),
+        })),
+        Err(e) => error_response(id, -32006, &format!("vm.destroy failed: {}", e), None),
+    }
+}
+
+/// Handle `isolation.decide` — determine isolation type for a workload.
+async fn handle_isolation_decide(id: &Option<Value>, params: Value) -> Value {
+    let cpu_bound = params.get("cpu_bound").and_then(|v| v.as_bool()).unwrap_or(false);
+    let io_bound = params.get("io_bound").and_then(|v| v.as_bool()).unwrap_or(false);
+    let trusted_code = params.get("trusted_code").and_then(|v| v.as_bool()).unwrap_or(true);
+
+    let decision = crate::isolation::decide_isolation(cpu_bound, io_bound, trusted_code);
+
+    success_response(id, json!({
+        "success": true,
+        "decision": match decision {
+            crate::isolation::IsolationDecision::HostCgroups => "host_cgroups",
+            crate::isolation::IsolationDecision::UnkernelVm => "unkernel_vm",
+        },
+        "cpu_bound": cpu_bound,
+        "io_bound": io_bound,
+        "trusted_code": trusted_code,
+    }))
 }
 
 #[cfg(test)]
@@ -1078,6 +1300,8 @@ mod tests {
             guard_bridge: Mutex::new(crate::guard_integration::GuardBridge::new()),
             dream_scheduler: Mutex::new(dream_scheduler),
             dream_tasks: Mutex::new(dream_tasks),
+            isolation_client: None,
+            fleet_client: None,
             started_at: Utc::now(),
             poll_interval_s: 30,
         });

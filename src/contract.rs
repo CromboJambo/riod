@@ -738,6 +738,112 @@ impl ApiContract {
 
         // ── Contract introspection ────────────────────────────────────
 
+        // Phase 2: Guard approval methods
+        for (guard_name, guard_desc, guard_mutating) in [
+            ("guard.approvals_list", "List all pending guard approvals, optionally filtered by session.", false),
+            ("guard.approvals_approve", "Approve a pending guard approval request.", true),
+            ("guard.approvals_reject", "Reject a pending guard approval request.", true),
+        ] {
+            methods.insert(
+                guard_name.into(),
+                MethodSpec {
+                    name: guard_name.into(),
+                    description: guard_desc.into(),
+                    phase: Phase::Two,
+                    since_version: version.clone(),
+                    deprecated_since: None,
+                    params_schema: serde_json::json!({"type": "object"}),
+                    returns_schema: serde_json::json!({"type": "object"}),
+                    mutating: guard_mutating,
+                },
+            );
+        }
+
+        // Phase 3.7: Unkernel isolation methods
+        methods.insert(
+            "vm.create".into(),
+            MethodSpec {
+                name: "vm.create".into(),
+                description: "Create an isolated unkernel VM for workload execution.".into(),
+                phase: Phase::Three,
+                since_version: version.clone(),
+                deprecated_since: None,
+                params_schema: serde_json::json!({"type": "object", "properties": {"workload_id": {"type": "string"}}, "required": ["workload_id"]}),
+                returns_schema: serde_json::json!({"type": "object", "properties": {"vm_id": {"type": "string"}, "status": {"type": "string"}}}),
+                mutating: true,
+            },
+        );
+
+        methods.insert(
+            "vm.exec".into(),
+            MethodSpec {
+                name: "vm.exec".into(),
+                description: "Execute a command inside an unkernel VM.".into(),
+                phase: Phase::Three,
+                since_version: version.clone(),
+                deprecated_since: None,
+                params_schema: serde_json::json!({"type": "object", "properties": {"vm_id": {"type": "string"}, "command": {"type": "string"}}, "required": ["vm_id", "command"]}),
+                returns_schema: serde_json::json!({"type": "object", "properties": {"exit_code": {"type": "integer"}, "stdout": {"type": "string"}, "stderr": {"type": "string"}}}),
+                mutating: true,
+            },
+        );
+
+        methods.insert(
+            "vm.stats".into(),
+            MethodSpec {
+                name: "vm.stats".into(),
+                description: "Get resource usage statistics for an unkernel VM.".into(),
+                phase: Phase::Three,
+                since_version: version.clone(),
+                deprecated_since: None,
+                params_schema: serde_json::json!({"type": "object", "properties": {"vm_id": {"type": "string"}}, "required": ["vm_id"]}),
+                returns_schema: serde_json::json!({"type": "object"}),
+                mutating: false,
+            },
+        );
+
+        methods.insert(
+            "vm.list".into(),
+            MethodSpec {
+                name: "vm.list".into(),
+                description: "List all active unkernel VMs.".into(),
+                phase: Phase::Three,
+                since_version: version.clone(),
+                deprecated_since: None,
+                params_schema: serde_json::json!({"type": "null"}),
+                returns_schema: serde_json::json!({"type": "object", "properties": {"vms": {"type": "array"}}}),
+                mutating: false,
+            },
+        );
+
+        methods.insert(
+            "vm.destroy".into(),
+            MethodSpec {
+                name: "vm.destroy".into(),
+                description: "Destroy an unkernel VM and release its resources.".into(),
+                phase: Phase::Three,
+                since_version: version.clone(),
+                deprecated_since: None,
+                params_schema: serde_json::json!({"type": "object", "properties": {"vm_id": {"type": "string"}}, "required": ["vm_id"]}),
+                returns_schema: serde_json::json!({"type": "object"}),
+                mutating: true,
+            },
+        );
+
+        methods.insert(
+            "isolation.decide".into(),
+            MethodSpec {
+                name: "isolation.decide".into(),
+                description: "Decide isolation strategy for a workload based on its characteristics.".into(),
+                phase: Phase::Three,
+                since_version: version.clone(),
+                deprecated_since: None,
+                params_schema: serde_json::json!({"type": "object", "properties": {"cpu_bound": {"type": "boolean"}, "io_bound": {"type": "boolean"}, "trusted_code": {"type": "boolean"}}}),
+                returns_schema: serde_json::json!({"type": "object", "properties": {"decision": {"type": "string"}, "reasoning": {"type": "string"}}}),
+                mutating: false,
+            },
+        );
+
         methods.insert(
             "contract.info".into(),
             MethodSpec {
