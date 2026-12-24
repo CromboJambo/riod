@@ -306,6 +306,8 @@ fn run_ledger_cli(action: LedgerAction) -> Result<(), Box<dyn std::error::Error>
 async fn run_daemon(config: DaemonConfig) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
+        git_sha = env!("RIOD_GIT_SHA"),
+        build_date = env!("RIOD_BUILD_DATE"),
         socket = %config.socket_path.display(),
         ledger = %config.ledger_path.display(),
         poll_interval_s = config.poll_interval_s,
