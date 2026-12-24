@@ -235,7 +235,14 @@ fn main() {
 
         hb_handle = Some(thread::spawn(move || {
             while !hb_stop_clone.load(Ordering::Relaxed) {
-                thread::sleep(interval);
+                // Sleep in 1s slices so shutdown (join) stays responsive even when
+                // the interval is long (interval = ttl/3 can be hours). A blocking
+                // sleep here starves release_allocation() and leaks the allocation.
+                let mut waited = Duration::from_secs(0);
+                while waited < interval && !hb_stop_clone.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_secs(1));
+                    waited += Duration::from_secs(1);
+                }
                 if hb_stop_clone.load(Ordering::Relaxed) {
                     break;
                 }

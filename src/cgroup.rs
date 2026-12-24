@@ -74,8 +74,13 @@ impl CgroupManager {
         // Create the cgroup directory.
         fs::create_dir_all(&cgroup_path).map_err(|e| CgroupError::CreateFailed(e.to_string()))?;
 
-        // Enable memory and cpu controllers for this cgroup.
-        Self::write_param(&cgroup_path.join("cgroup.subtree_control"), "+memory +cpu").ok(); // May fail if already set or not delegated — non-fatal.
+        // NOTE: do NOT enable controllers in this cgroup's own subtree_control.
+        // The alloc already inherits memory+cpu from the riod root's
+        // subtree_control (ensure_subtree_control at daemon start). Writing to
+        // a leaf's own subtree_control makes it unable to accept processes on
+        // kernels mounting cgroup2 with nsdelegate — cgroup.procs writes then
+        // fail with EBUSY, breaking add_process(). Allocations are leaves and
+        // never need their own subtree_control.
 
         // Set memory limit (bytes).
         if let Some(ram_mb) = request.ram_mb {
