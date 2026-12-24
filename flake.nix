@@ -51,12 +51,10 @@
           });
         in
         {
-          # NOTE (2026-12-24): `nix build` currently fails in vendor-cargo-deps —
-          # crane symlinks the cross-repo git dep (crabjar-guard via github
-          # branch=main) into a separate store path that dangles inside the build
-          # sandbox. Local cargo (--locked) is fine; this is a crane git-dep
-          # vendoring defect. Diagnosis + three fix options: ADR-019 Phase 2 log
-          # (crabjar repo, specs/ADRs/). Deferred pending an architectural decision.
+          # Build note (2026-12-24): crabjar-guard is a vendored snapshot path dep
+          # (vendor/crabjar-guard) — crane cannot vendor cross-repo git deps
+          # hermetically. Provenance + sync rules: vendor/crabjar-guard/VENDORED.md;
+          # diagnosis: ADR-019 Phase 2 log (crabjar repo).
           packages.default = craneLib.buildPackage (commonArgs // {
             pname = "riod";
             version = "0.1.1";

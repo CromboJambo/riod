@@ -21,7 +21,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 riod-client = { path = "riod-client" }
-crabjar-guard = { git = "https://github.com/CromboJambo/crabjar.git", branch = "main" }
+# Vendored snapshot (was: git dep on github branch=main — crane cannot vendor
+# git deps hermetically; see vendor/crabjar-guard/VENDORED.md + ADR-019).
+crabjar-guard = { path = "vendor/crabjar-guard" }
 signal-hook = "0.3"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
 

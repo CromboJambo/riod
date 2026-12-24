@@ -1,0 +1,26 @@
+# Vendored snapshot of crabjar's guard crate — standalone manifest.
+# Workspace-inherited deps rewritten to versions pinned at snapshot time
+# (matching crabjar's workspace). See VENDORED.md for provenance + sync rules.
+
+[package]
+name = "crabjar-guard"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+authors = ["CrabJar Contributors"]
+description = "Execution gate: trust-layer gating, command risk assessment, and provenance boundary enforcement (vendored snapshot for riod)"
+publish = false
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+rusqlite = { version = "0.37", features = ["bundled"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.23.0", features = ["v4", "serde"] }
+tracing = "0.1"
+sha2 = "0.10"
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3.24.0"
