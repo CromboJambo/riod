@@ -31,8 +31,9 @@ impl Default for VmConfig {
 pub struct UnkernelVm {
     pub id: uuid::Uuid,
     pub config: VmConfig,
-    /// Shared driver state (accessible for console output, vsock I/O, etc.)
-    pub driver_state: DriverState,
+    /// Driver state — moved into the Store at `start()` (None afterwards;
+    /// drivers are shared via Arc inside the store's copy).
+    pub driver_state: Option<DriverState>,
     store: Option<Store<DriverState>>,
     started: bool,
     destroyed: bool,
@@ -64,7 +65,7 @@ impl UnkernelVm {
         Ok(Self {
             id,
             config,
-            driver_state,
+            driver_state: Some(driver_state),
             store: None,
             started: false,
             destroyed: false,
@@ -86,16 +87,17 @@ impl UnkernelVm {
         
         let engine = Engine::new(&config)?;
         
-        // Move driver_state into the store
-        let mut store = Store::new(&engine, self.driver_state.clone());
+        // Move driver_state into the store (single owner from here on)
+        let driver_state = self.driver_state.take().ok_or(UnkernelError::VmNotRunning)?;
+        let mut store = Store::new(&engine, driver_state);
         
         let module = Module::from_file(&engine, &self.config.kernel_path)
             .map_err(|e| UnkernelError::BootFailed(format!("Failed to load kernel WASM: {}", e)))?;
         
         let mut linker = Linker::<DriverState>::new(&engine);
         
-        // Add WASI imports — closure extracts WasiCtx from DriverState
-        wasi_common::sync::add_to_linker(&mut linker, |state| &mut state.wasi)?;
+        // Add WASI preview1 imports — closure extracts the p1 ctx from store data
+        wasmtime_wasi::p1::add_to_linker_sync(&mut linker, |state| &mut state.wasi)?;
         
         // Add unkernel custom imports
         drivers::build_unkernel_imports(&mut linker)?;
@@ -133,7 +135,9 @@ impl UnkernelVm {
         
         let cmd = format!("{}
 ", command);
-        self.driver_state.console.inject_input(cmd.as_bytes());
+        // Console driver is shared via Arc with the store's copy of DriverState.
+        let store = self.store.as_mut().ok_or(UnkernelError::VmNotRunning)?;
+        store.data_mut().console.inject_input(cmd.as_bytes());
         
         tracing::warn!("exec() not fully implemented yet — use vsock for structured commands");
         Ok(String::new())

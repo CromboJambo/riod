@@ -9,14 +9,6 @@ pub enum UnkernelError {
     #[error("wasmtime error: {0}")]
     Wasm(#[from] wasmtime::Error),
 
-    /// WASI context error.
-    #[error("WASI error: {0}")]
-    Wasi(#[from] wasi_common::Error),
-
-    /// WASI string array error (from WasiCtxBuilder).
-    #[error("WASI string array error: {0}")]
-    StringArray(#[from] wasi_common::StringArrayError),
-
     /// VM not found.
     #[error("VM not found")]
     VmNotFound,

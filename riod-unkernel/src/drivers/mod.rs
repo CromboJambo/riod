@@ -6,28 +6,28 @@ pub mod vsock;
 pub mod jit;
 
 use std::sync::{Arc, Mutex};
-use wasi_common::WasiCtx;
+use wasmtime_wasi::{p1::WasiP1Ctx, WasiCtxBuilder};
 use crate::error::Result;
 
 /// Shared state for all VM drivers. Accessible from host functions via Store data.
-#[derive(Clone)]
+/// Not Clone: the VM moves this into the Store at start(); drivers are shared
+/// via Arc inside the store's copy.
 pub struct DriverState {
     pub block: Arc<block::BlockDriver>,
     pub console: Arc<console::ConsoleDriver>,
     pub vsock: Arc<vsock::VsockDriver>,
     pub jit: Arc<jit::JitDriver>,
-    /// WASI context (required by wasi-common).
-    pub wasi: WasiCtx,
+    /// WASI preview1 context (moved into the Store at start()).
+    pub wasi: WasiP1Ctx,
     /// Console size in (cols, rows) — 80x24 default for headless.
     pub console_size: Arc<Mutex<(u16, u16)>>,
 }
 
 impl DriverState {
     pub fn new() -> Result<Self> {
-        use wasi_common::sync::WasiCtxBuilder;
         let mut builder = WasiCtxBuilder::new();
-        builder.args(&["/init".to_string()])?;
-        let wasi = builder.build();
+        builder.args(&["/init"]);
+        let wasi = builder.build_p1();
         Ok(Self {
             block: Arc::new(block::BlockDriver::new()),
             console: Arc::new(console::ConsoleDriver::new()),
