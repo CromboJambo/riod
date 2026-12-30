@@ -1,6 +1,6 @@
 # rIOd Swarm Workload: 4-slot SmolSwarm-9B server + allocate-on-task-assignment
 
-Status: Spec — swarm server profile in riod services registry + Phase 2 allocate-on-task-assignment gap
+Status: Implemented (verified 2026-12-30, repo-consolidation digest t_6c824a5e; impl per ROADMAP 07af0cc) — swarm server profile in riod services registry + Phase 2 allocate-on-task-assignment gap
 Scope: New service profile `smolswarm-9b-swarm` (4-slot) in riod `services.rs`; conductor→riod allocate-on-task-assignment for swarm workloads
 Prerequisites: Phase 0-2 complete (broker, GPU slot management, heartbeats); conductor deployed on jambo:8091; SmolSwarm-9B GGUF Q8_0 available
 

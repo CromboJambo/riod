@@ -1,6 +1,6 @@
 # rIOd Waypoint Routing — Fleet-Wide Resource Navigation (Phase 4.1)
 
-Status: Spec — extends FLEET_COORDINATION_SPEC for resource-aware navigation
+Status: Implemented (verified 2026-12-30, repo-consolidation digest t_6c824a5e; impl per ROADMAP 07af0cc) — extends FLEET_COORDINATION_SPEC for resource-aware navigation
 Scope: New `waypoints` module in riod, integration with crabjar waypoint system and conductor API
 Prerequisites: Phase 3 complete (GPU dreaming), FLEET_COORDINATION_SPEC implemented, crabjar WAYPOINT-SYSTEM.md core phases (1-2)
 

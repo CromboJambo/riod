@@ -1,6 +1,6 @@
 # rIOd Dream Mode: Gyroscopic Scheduling Semantics (Phase 3)
 
-Status: Spec — defines allocation-coupled scheduling for dream tasks
+Status: Implemented (verified 2026-12-30, repo-consolidation digest t_6c824a5e; impl per ROADMAP 07af0cc) — defines allocation-coupled scheduling for dream tasks
 Scope: `src/dream.rs`, `src/broker.rs`, `src/socket.rs` (new API methods), `src/state.rs`
 Prerequisites: Phase 0 (observer), Phase 1 (broker), existing dream scheduler + task registry
 

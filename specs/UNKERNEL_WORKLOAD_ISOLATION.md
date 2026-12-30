@@ -1,6 +1,6 @@
 # riod × unkernel: WASM-Native Workload Isolation (Phase 3.7)
 
-Status: Spec — running supervised workloads inside unkernel instances for kernel-level isolation without KVM/Podman
+Status: Implemented (verified 2026-12-30, repo-consolidation digest t_6c824a5e; impl per ROADMAP 07af0cc) — running supervised workloads inside unkernel instances for kernel-level isolation without KVM/Podman
 Scope: New `isolation` module in riod, unkernel SDK integration via Node.js sidecar
 Prerequisites: Phase 0-3 complete, crabjar-conductor deployed
 

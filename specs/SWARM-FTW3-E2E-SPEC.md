@@ -1,6 +1,6 @@
 # rIOd Swarm End-to-End Validation on ftw3 (conductor → riod → board persists)
 
-Status: Spec — E2E validation run tying crabjar-conductor + riod + board together on ftw3
+Status: Implemented (verified 2026-12-30, repo-consolidation digest t_6c824a5e; impl per ROADMAP 07af0cc) — E2E validation run tying crabjar-conductor + riod + board together on ftw3
 Scope: End-to-end swarm run: conductor assigns, riod allocates GPU, heartbeat per slot, board persists to ledger
 Prerequisites: crabjar `SWARM-BOARD-SPEC.md` (board layer) complete; riod `SWARM-WORKLOAD-SPEC.md` (4-slot profile + allocate-on-task-assignment) complete; conductor deployed on jambo:8091; riod deployed on ftw3 with `smolswarm-9b-swarm` profile
 

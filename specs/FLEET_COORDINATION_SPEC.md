@@ -1,6 +1,6 @@
 # rIOd Fleet Coordination via crabjar-conductor (Phase 3.6)
 
-Status: Spec — multi-machine dream scheduling and resource coordination
+Status: Implemented (verified 2026-12-30, repo-consolidation digest t_6c824a5e; impl per ROADMAP 07af0cc) — multi-machine dream scheduling and resource coordination
 Scope: New `fleet` module in riod, integration with crabjar-conductor API
 Prerequisites: Phase 0-2 complete, Phase 3 GPU dreaming (dream.allocate_gpu), crabjar-conductor deployed on jambo:8091
 
